@@ -5,7 +5,7 @@
     {
       "key": "copymanga",
       "name": "拷贝漫画",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "minAppVersion": "0.9.2",
       "type": "comic",
       "category": "doujin",
