@@ -1,68 +1,181 @@
 const API = 'https://api.mangacopy.com/api/v3';
 const HOME = 'https://www.mangacopy.com';
+const PLATFORM = 1;
+const PAGE_SIZE = 20;
+const CHAPTER_PAGE_SIZE = 100;
 
 const HEADERS = {
-  'Accept': 'application/json',
+  Accept: 'application/json',
   'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-  'Platform': '2',
-  'Version': '3.0.6',
-  'Webp': '1',
-  'Referer': HOME + '/'
+  'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+  platform: String(PLATFORM),
+  Version: '3.0.6',
+  Webp: '1',
+  Referer: HOME + '/'
 };
 
+function requestOptions(params) {
+  return {
+    params: Object.assign({
+      platform: PLATFORM,
+      _update: 'true'
+    }, params || {}),
+    headers: HEADERS
+  };
+}
+
 function getResults(data) {
-  if (!data || !data.results) {
+  if (!data || typeof data !== 'object' ||
+      !data.results || typeof data.results !== 'object') {
     throw Park.error('PARSE', '拷贝漫画返回的数据格式异常');
   }
+
+  if (data.code !== undefined && Number(data.code) !== 200) {
+    throw Park.error(
+      'HTTP',
+      '拷贝漫画接口返回错误：' + String(data.message || data.code)
+    );
+  }
+
   return data.results;
 }
 
 function getList(data) {
   const results = getResults(data);
-  return Array.isArray(results.list) ? results.list : [];
+
+  if (!Array.isArray(results.list)) {
+    throw Park.error('PARSE', '拷贝漫画没有返回有效列表');
+  }
+
+  return results.list;
+}
+
+function cleanId(value) {
+  return String(value || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_:-]/g, '');
 }
 
 function makeWork(comic) {
-  if (!comic) return null;
+  if (!comic || typeof comic !== 'object') return null;
 
   const id = comic.path_word || comic.uuid;
   if (!id) return null;
 
+  const authors = Array.isArray(comic.author)
+    ? comic.author.map(x => x && (x.name || x))
+        .filter(Boolean).join(', ')
+    : (comic.author && (comic.author.name || comic.author)) || '';
+
   return {
     id: String(id),
-    title: comic.name || '未知标题',
-    cover: comic.cover || '',
-    url: HOME + '/comic/' + id,
-    subtitle: comic.author
-      ? (Array.isArray(comic.author)
-          ? comic.author.map(x => x.name || x).join(', ')
-          : String(comic.author))
-      : '',
-    description: comic.brief || ''
+    title: String(comic.name || '未知标题'),
+    cover: typeof comic.cover === 'string'
+      ? comic.cover
+      : (comic.cover && comic.cover.url) || '',
+    url: HOME + '/comic/' + encodeURIComponent(String(id)),
+    subtitle: String(authors),
+    description: String(comic.brief || '')
   };
 }
 
-function getHasNext(list, pageSize) {
-  return list.length >= pageSize;
+function getGroups(comic) {
+  const raw = comic && comic.groups;
+  const groups = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+
+      const key = item.path_word || item.uuid || item.id;
+      if (!key) continue;
+
+      groups.push({
+        id: String(key),
+        name: String(item.name || '默认'),
+        count: Number(item.count) || 0
+      });
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const key of Object.keys(raw)) {
+      const item = raw[key];
+      if (!item || typeof item !== 'object') continue;
+
+      groups.push({
+        id: String(item.path_word || key),
+        name: String(item.name || key),
+        count: Number(item.count) || 0
+      });
+    }
+  }
+
+  return groups.length
+    ? groups
+    : [{ id: 'default', name: '默认', count: 0 }];
 }
 
+async function getAllChapters(source, comicId, groups) {
+  const all = [];
+  const seen = new Set();
+
+  for (const group of groups) {
+    let offset = 0;
+    let pageCount = 0;
+
+    while (pageCount < 20) {
+      const data = await source.http.json(
+        API + '/comic/' + encodeURIComponent(comicId) +
+        '/group/' + encodeURIComponent(group.id) + '/chapters',
+        requestOptions({
+          limit: CHAPTER_PAGE_SIZE,
+          offset
+        })
+      );
+
+      const list = getList(data);
+
+      for (const chapter of list) {
+        if (!chapter || !chapter.uuid) continue;
+
+        const id = String(chapter.uuid);
+        if (seen.has(id)) continue;
+
+        seen.add(id);
+
+        all.push({
+          id,
+          title: String(chapter.name || '未命名章节')
+        });
+      }
+
+      if (list.length < CHAPTER_PAGE_SIZE) break;
+
+      offset += list.length;
+      pageCount++;
+    }
+  }
+
+  return all;
+}
 Park.register({
   key: 'copymanga',
   name: '拷贝漫画',
-  version: '0.1.0',
+  version: '0.1.1',
   minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
-  description: '拷贝漫画官方 API 阅读源',
+  description: '拷贝漫画，支持推荐、热门、最新、搜索和章节阅读',
   homepage: HOME,
+
   domains: [
     'mangacopy.com',
     '*.mangacopy.com'
   ],
+
   imageHeaders: {
-    'Referer': HOME + '/'
+    Referer: HOME + '/'
   },
+
   network: {
     mode: 'auto',
     vpnHint: true
@@ -71,191 +184,194 @@ Park.register({
   defaultFeed: 'popular',
 
   feeds: [
-    {
-      key: 'recommend',
-      label: '推荐'
-    },
-    {
-      key: 'popular',
-      label: '热门'
-    },
-    {
-      key: 'latest',
-      label: '最新'
-    }
+    { key: 'recommend', label: '推荐' },
+    { key: 'popular', label: '热门' },
+    { key: 'latest', label: '最新' }
   ],
 
   searchHint: '输入漫画名称搜索',
 
   async feed(key, { page = 1 }) {
-    const limit = 20;
-    const offset = (page - 1) * limit;
+    const offset =
+      (Math.max(1, Number(page) || 1) - 1) * PAGE_SIZE;
 
     let data;
 
     if (key === 'recommend') {
-      data = await this.http.json(API + '/recs', {
-        params: {
-          format: 'json',
-          limit,
+      data = await this.http.json(
+        API + '/recs',
+        requestOptions({
+          limit: PAGE_SIZE,
           offset,
           pos: 3200102
-        },
-        headers: HEADERS
-      });
+        })
+      );
 
       const results = getResults(data);
-      const list = (results.list || [])
-        .map(item => makeWork(item.comic))
+      const rows = Array.isArray(results.list)
+        ? results.list
+        : [];
+
+      const items = rows
+        .map(row => makeWork(row && (row.comic || row)))
         .filter(Boolean);
 
       return {
-        items: list,
-        hasNext: getHasNext(list, limit)
+        items,
+        page,
+        hasNext: items.length >= PAGE_SIZE
       };
     }
 
-    data = await this.http.json(API + '/comics', {
-      params: {
-        format: 'json',
-        _update: 'true',
+    data = await this.http.json(
+      API + '/comics',
+      requestOptions({
         free_type: 1,
-        limit,
+        limit: PAGE_SIZE,
         offset,
-        ordering: key === 'latest' ? '-datetime_updated' : 'popular'
-      },
-      headers: HEADERS
-    });
+        ordering: key === 'latest'
+          ? '-datetime_updated'
+          : '-popular'
+      })
+    );
 
-    const list = getList(data)
+    const items = getList(data)
       .map(makeWork)
       .filter(Boolean);
 
     return {
-      items: list,
-      hasNext: getHasNext(list, limit)
+      items,
+      page,
+      hasNext: items.length >= PAGE_SIZE
     };
   },
 
   async search({ keyword, page = 1 }) {
-    const limit = 20;
+    const offset =
+      (Math.max(1, Number(page) || 1) - 1) * PAGE_SIZE;
 
-    const data = await this.http.json(API + '/search/comic', {
-      params: {
-        limit,
-        offset: (page - 1) * limit,
-        platform: 2,
-        q: keyword,
+    const data = await this.http.json(
+      API + '/search/comic',
+      requestOptions({
+        limit: PAGE_SIZE,
+        offset,
+        q: String(keyword || '').trim(),
         q_type: ''
-      },
-      headers: HEADERS
-    });
+      })
+    );
 
-    const list = getList(data)
+    const items = getList(data)
       .map(makeWork)
       .filter(Boolean);
 
     return {
-      items: list,
-      hasNext: getHasNext(list, limit)
+      items,
+      page,
+      hasNext: items.length >= PAGE_SIZE
     };
   },
 
   async detail(id) {
-    const comicId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const comicId = cleanId(id);
 
     if (!comicId) {
       throw Park.error('NOT_FOUND', '漫画编号无效');
     }
 
-    const [detailData, chapterData] = await Promise.all([
-      this.http.json(API + '/comic2/' + comicId, {
-        params: {
-          format: 'json'
-        },
-        headers: HEADERS
-      }),
+    const detailData = await this.http.json(
+      API + '/comic2/' + encodeURIComponent(comicId),
+      requestOptions({})
+    );
 
-      this.http.json(
-        API + '/comic/' + comicId + '/group/default/chapters',
-        {
-          params: {
-            format: 'json',
-            _update: 'true',
-            limit: 500,
-            offset: 0
-          },
-          headers: HEADERS
-        }
-      )
-    ]);
+    const results = getResults(detailData);
+    const comic = results.comic;
 
-    const comic = getResults(detailData).comic;
-
-    if (!comic) {
+    if (!comic || typeof comic !== 'object') {
       throw Park.error('NOT_FOUND', '没有找到这部漫画');
     }
 
-    const chapterList = getList(chapterData);
+    const groups = getGroups(comic);
+
+    const chapters = await getAllChapters(
+      this,
+      comicId,
+      groups
+    );
+
+    const authors = Array.isArray(comic.author)
+      ? comic.author.map(x => ({
+          name: String(x && (x.name || x) || '')
+        })).filter(x => x.name)
+      : (
+          comic.author
+            ? [{ name: String(comic.author.name || comic.author) }]
+            : []
+        );
 
     return {
       id: comicId,
-      title: comic.name || '未知标题',
-      cover: comic.cover || '',
-      url: HOME + '/comic/' + comicId,
-      description: comic.brief || '',
-      authors: comic.author
-        ? (Array.isArray(comic.author)
-            ? comic.author.map(x => ({
-                name: x.name || String(x)
-              }))
-            : [{ name: String(comic.author) }])
-        : [],
-      chapters: chapterList.map(chapter => ({
-        id: String(chapter.uuid),
-        title: chapter.name || '未命名章节'
-      })).filter(chapter => chapter.id)
+      title: String(comic.name || '未知标题'),
+      cover: typeof comic.cover === 'string'
+        ? comic.cover
+        : (comic.cover && comic.cover.url) || '',
+      url: HOME + '/comic/' + encodeURIComponent(comicId),
+      description: String(comic.brief || ''),
+      authors,
+      chapters
     };
   },
 
   async chapter(id, chapterId) {
-    const comicId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
-    const uuid = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, '');
+    const comicId = cleanId(id);
+    const uuid = cleanId(chapterId);
 
     if (!comicId || !uuid) {
       throw Park.error('NOT_FOUND', '章节编号无效');
     }
 
     const data = await this.http.json(
-      API + '/comic/' + comicId + '/chapter/' + uuid,
-      {
-        params: {
-          format: 'json'
-        },
-        headers: HEADERS
-      }
+      API + '/comic/' + encodeURIComponent(comicId) +
+      '/chapter2/' + encodeURIComponent(uuid),
+      requestOptions({})
     );
 
-    const chapter = getResults(data).chapter;
+    const results = getResults(data);
+    const chapter = results.chapter;
 
     if (!chapter || !Array.isArray(chapter.contents)) {
-      throw Park.error('PARSE', '无法读取漫画章节');
+      throw Park.error(
+        'PARSE',
+        '拷贝漫画没有返回有效章节图片数据'
+      );
     }
 
     const pages = chapter.contents
       .map(item => {
-        if (!item || !item.url) return null;
+        if (
+          !item ||
+          typeof item.url !== 'string' ||
+          !/^https?:\/\//i.test(item.url)
+        ) {
+          return null;
+        }
 
         return {
           url: item.url,
-          width: Number(item.width) || undefined,
-          height: Number(item.height) || undefined
+          width: Number(item.width) > 0
+            ? Number(item.width)
+            : undefined,
+          height: Number(item.height) > 0
+            ? Number(item.height)
+            : undefined
         };
       })
       .filter(Boolean);
 
     if (!pages.length) {
-      throw Park.error('EMPTY_RESULT', '本章节没有可读取的图片');
+      throw Park.error(
+        'EMPTY_RESULT',
+        '本章节没有可读取的图片'
+      );
     }
 
     return { pages };
