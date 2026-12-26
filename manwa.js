@@ -187,7 +187,7 @@ function parseChapterId(url) {
 }
 
 function safeImage(url) {
-  const value = absolute(url);
+  const value =  absolute(url);
   return /^https:\/\/[a-z0-9.-]+(?:\/|$)/i.test(value) ? value : '';
 }
 
@@ -214,7 +214,7 @@ function parseTags(html) {
 Park.register({
   key: 'manwa',
   name: '漫蛙',
-  version: '0.1.0',
+  version: '0.1.1',
   minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
@@ -258,7 +258,9 @@ Park.register({
     if (key === 'rank') {
       url = HOME + '/rank';
     } else if (key === 'latest') {
-      url = HOME + '/update?page=' + currentPage;
+      // 修正：第一页请求 /update，不附加 ?page=1
+      url = HOME + '/update' +
+        (currentPage > 1 ? '?page=' + currentPage : '');
     } else {
       const gender = {
         all: '',
