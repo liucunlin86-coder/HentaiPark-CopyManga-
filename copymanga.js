@@ -1,3 +1,4 @@
+
 const API = 'https://api.mangacopy.com/api/v3';
 const HOME = 'https://www.mangacopy.com';
 const PLATFORM = 1;
@@ -157,10 +158,11 @@ async function getAllChapters(source, comicId, groups) {
 
   return all;
 }
+
 Park.register({
   key: 'copymanga',
   name: '拷贝漫画',
-  version: '0.1.1',
+  version: '0.1.2',
   minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
@@ -345,34 +347,85 @@ Park.register({
       );
     }
 
-    const pages = chapter.contents
-      .map(item => {
-        if (
-          !item ||
-          typeof item.url !== 'string' ||
-          !/^https?:\/\//i.test(item.url)
-        ) {
-          return null;
-        }
+    const contents = chapter.contents;
+    const words = Array.isArray(chapter.words)
+      ? chapter.words
+      : [];
 
-        return {
-          url: item.url,
-          width: Number(item.width) > 0
-            ? Number(item.width)
-            : undefined,
-          height: Number(item.height) > 0
-            ? Number(item.height)
-            : undefined
-        };
-      })
-      .filter(Boolean);
-
-    if (!pages.length) {
+    if (!contents.length) {
       throw Park.error(
         'EMPTY_RESULT',
-        '本章节没有可读取的图片'
+        '本章节没有图片'
       );
     }
+
+    const rawPages = [];
+
+    for (let i = 0; i < contents.length; i++) {
+      const item = contents[i];
+
+      if (
+        !item ||
+        typeof item.url !== 'string' ||
+        !/^https?:\/\//i.test(item.url)
+      ) {
+        continue;
+      }
+
+      rawPages.push({
+        originalIndex: i,
+        wordIndex: Number(words[i]),
+        url: item.url,
+        width: Number(item.width) > 0
+          ? Number(item.width)
+          : undefined,
+        height: Number(item.height) > 0
+          ? Number(item.height)
+          : undefined
+      });
+    }
+
+    if (!rawPages.length) {
+      throw Park.error(
+        'EMPTY_RESULT',
+        '没有找到有效的章节图片'
+      );
+    }
+
+    let useWords = words.length === contents.length;
+    const wordSeen = new Set();
+
+    if (useWords) {
+      for (let i = 0; i < contents.length; i++) {
+        const n = Number(words[i]);
+
+        if (
+          !Number.isInteger(n) ||
+          n < 0 ||
+          n >= contents.length ||
+          wordSeen.has(n)
+        ) {
+          useWords = false;
+          break;
+        }
+
+        wordSeen.add(n);
+      }
+    }
+
+    if (useWords) {
+      rawPages.sort((a, b) => a.wordIndex - b.wordIndex);
+    } else {
+      rawPages.sort(
+        (a, b) => a.originalIndex - b.originalIndex
+      );
+    }
+
+    const pages = rawPages.map(item => ({
+      url: item.url,
+      width: item.width,
+      height: item.height
+    }));
 
     return { pages };
   }
