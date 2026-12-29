@@ -9,7 +9,7 @@ const HEADERS = {
   'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
   'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
   platform: String(PLATFORM),
-  Version: '3.0.6',
+  Version: '3.1.2',
   Webp: '1',
   Referer: HOME + '/'
 };
