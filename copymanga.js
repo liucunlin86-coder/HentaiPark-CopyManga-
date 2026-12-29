@@ -1,13 +1,22 @@
-const API = 'https://api.mangacopy.com/api/v3';
 const HOME = 'https://www.mangacopy.com';
+const BOOTSTRAP_API =
+  'https://api.copy-manga.com/api/v3/system/network2?platform=3';
+
+const FALLBACK_API = 'https://api.mangacopy.com/api/v3';
+
 const PLATFORM = 3;
 const PAGE_SIZE = 20;
 const CHAPTER_PAGE_SIZE = 100;
 
+let API_BASE = FALLBACK_API;
+let API_READY = false;
+let API_LOADING = null;
+
 const HEADERS = {
   Accept: 'application/json',
   'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-  'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+  'User-Agent':
+    'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
   platform: String(PLATFORM),
   Version: '3.1.2',
   Webp: '1',
@@ -22,6 +31,12 @@ function requestOptions(params) {
     }, params || {}),
     headers: HEADERS
   };
+}
+
+function log(stage, message) {
+  console.log(
+    '[CopyManga][' + stage + '] ' + String(message)
+  );
 }
 
 function getErrorText(error) {
@@ -59,15 +74,113 @@ function getErrorText(error) {
     }
   }
 
-  if (!parts.length) {
-    try {
-      return JSON.stringify(error).slice(0, 500);
-    } catch (_) {
-      return String(error).slice(0, 500);
+  if (parts.length) {
+    return parts.join('；');
+  }
+
+  try {
+    return JSON.stringify(error).slice(0, 500);
+  } catch (_) {
+    return String(error).slice(0, 500);
+  }
+}
+
+function extractApiHost(data) {
+  const api = data &&
+    data.results &&
+    data.results.api;
+
+  if (!Array.isArray(api)) {
+    return '';
+  }
+
+  for (const item of api) {
+    let candidates = [];
+
+    if (typeof item === 'string') {
+      candidates = [item];
+    } else if (Array.isArray(item)) {
+      candidates = item;
+    }
+
+    for (const candidate of candidates) {
+      if (typeof candidate !== 'string') {
+        continue;
+      }
+
+      let host = candidate.trim();
+
+      host = host
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/.*$/, '')
+        .replace(/:\d+$/, '');
+
+      if (
+        /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(host)
+      ) {
+        return host;
+      }
     }
   }
 
-  return parts.join('；');
+  return '';
+}
+
+async function resolveApi(source, forceRefresh = false) {
+  if (API_READY && !forceRefresh) {
+    return API_BASE;
+  }
+
+  if (API_LOADING && !forceRefresh) {
+    return await API_LOADING;
+  }
+
+  API_LOADING = (async () => {
+    try {
+      log('动态API', '正在获取官方网络配置');
+
+      const data = await source.http.json(
+        BOOTSTRAP_API,
+        {
+          headers: HEADERS
+        }
+      );
+
+      const host = extractApiHost(data);
+
+      if (host) {
+        API_BASE = 'https://' + host + '/api/v3';
+        API_READY = true;
+
+        log('动态API', '获取成功：' + API_BASE);
+
+        return API_BASE;
+      }
+
+      log(
+        '动态API',
+        '配置中没有找到有效域名，使用备用地址'
+      );
+    } catch (error) {
+      log(
+        '动态API',
+        '获取失败：' + getErrorText(error)
+      );
+    }
+
+    API_BASE = FALLBACK_API;
+    API_READY = true;
+
+    log('动态API', '当前使用备用地址：' + API_BASE);
+
+    return API_BASE;
+  })();
+
+  try {
+    return await API_LOADING;
+  } finally {
+    API_LOADING = null;
+  }
 }
 
 async function diagnosticJson(
@@ -76,31 +189,28 @@ async function diagnosticJson(
   url,
   options
 ) {
-  console.log(
-    '[CopyManga诊断][' + stage + '] 请求开始：' + url
-  );
+  log(stage, '请求：' + url);
 
   try {
     const data = await source.http.json(url, options);
 
-    console.log(
-      '[CopyManga诊断][' + stage + '] 请求完成：',
-      'code=', data && data.code,
-      'message=', data && data.message,
-      'results=', !!(data && data.results)
+    log(
+      stage,
+      '返回 code=' +
+      String(data && data.code) +
+      ' message=' +
+      String(data && data.message || '')
     );
 
     return data;
   } catch (error) {
     const detail = getErrorText(error);
 
-    console.log(
-      '[CopyManga诊断][' + stage + '] 请求失败：' + detail
-    );
+    log(stage, '请求失败：' + detail);
 
     throw Park.error(
       'HTTP',
-      '拷贝漫画' + stage + '请求失败：' + detail
+      '拷贝漫画' + stage + '失败：' + detail
     );
   }
 }
@@ -119,7 +229,7 @@ function getResults(data) {
   ) {
     throw Park.error(
       'HTTP',
-      '拷贝漫画接口返回错误：' +
+      '拷贝漫画接口错误：' +
       String(data.message || data.code)
     );
   }
@@ -130,7 +240,7 @@ function getResults(data) {
   ) {
     throw Park.error(
       'PARSE',
-      '拷贝漫画返回的数据格式异常'
+      '拷贝漫画没有返回 results 数据'
     );
   }
 
@@ -167,10 +277,14 @@ function makeWork(comic) {
   }
 
   const authors = Array.isArray(comic.author)
-    ? comic.author.map(x => x && (x.name || x))
-        .filter(Boolean).join(', ')
-    : (comic.author &&
-        (comic.author.name || comic.author)) || '';
+    ? comic.author
+        .map(x => x && (x.name || x))
+        .filter(Boolean)
+        .join(', ')
+    : (
+        comic.author &&
+        (comic.author.name || comic.author)
+      ) || '';
 
   return {
     id: String(id),
@@ -195,68 +309,75 @@ function makeWork(comic) {
 function getGroups(comic) {
   const raw = comic && comic.groups;
   const groups = [];
+  const seen = new Set();
+
+  function addGroup(item, fallbackId) {
+    if (!item || typeof item !== 'object') {
+      return;
+    }
+
+    const id =
+      item.path_word ||
+      item.uuid ||
+      item.id ||
+      fallbackId;
+
+    if (!id) {
+      return;
+    }
+
+    const key = String(id);
+
+    if (seen.has(key)) {
+      return;
+    }
+
+    seen.add(key);
+
+    groups.push({
+      id: key,
+      name: String(item.name || '默认'),
+      count: Number(item.count) || 0
+    });
+  }
 
   if (Array.isArray(raw)) {
     for (const item of raw) {
-      if (!item || typeof item !== 'object') {
-        continue;
-      }
-
-      const key =
-        item.path_word ||
-        item.uuid ||
-        item.id;
-
-      if (!key) {
-        continue;
-      }
-
-      groups.push({
-        id: String(key),
-        name: String(item.name || '默认'),
-        count: Number(item.count) || 0
-      });
+      addGroup(item, '');
     }
   } else if (raw && typeof raw === 'object') {
     for (const key of Object.keys(raw)) {
-      const item = raw[key];
-
-      if (!item || typeof item !== 'object') {
-        continue;
-      }
-
-      groups.push({
-        id: String(item.path_word || key),
-        name: String(item.name || key),
-        count: Number(item.count) || 0
-      });
+      addGroup(raw[key], key);
     }
   }
 
-  return groups.length
-    ? groups
-    : [{
-        id: 'default',
-        name: '默认',
-        count: 0
-      }];
+  return groups;
 }
 
 async function getAllChapters(
   source,
+  apiBase,
   comicId,
   groups
 ) {
   const all = [];
   const seen = new Set();
 
+  if (!Array.isArray(groups) || !groups.length) {
+    throw Park.error(
+      'PARSE',
+      '漫画详情没有返回有效章节分组，无法获取章节列表'
+    );
+  }
+
   for (const group of groups) {
     let offset = 0;
     let pageCount = 0;
 
-    while (pageCount < 20) {
-      const chapterListUrl =
-        API + '/comic/' +
+    while (pageCount < 50) {
+      const url =
+        apiBase +
+        '/comic/' +
         encodeURIComponent(comicId) +
         '/group/' +
         encodeURIComponent(group.id) +
@@ -265,7 +386,7 @@ async function getAllChapters(
       const data = await diagnosticJson(
         source,
         '章节列表',
-        chapterListUrl,
+        url,
         requestOptions({
           limit: CHAPTER_PAGE_SIZE,
           offset
@@ -273,6 +394,12 @@ async function getAllChapters(
       );
 
       const list = getList(data);
+
+      log(
+        '章节列表',
+        '分组 ' + group.name +
+        '，本次返回 ' + list.length + ' 条'
+      );
 
       for (const chapter of list) {
         if (!chapter || !chapter.uuid) {
@@ -306,22 +433,61 @@ async function getAllChapters(
 
   return all;
 }
+
+function getAuthors(comic) {
+  if (Array.isArray(comic.author)) {
+    return comic.author
+      .map(item => ({
+        name: String(
+          item && (item.name || item) || ''
+        )
+      }))
+      .filter(item => item.name);
+  }
+
+  if (comic.author) {
+    return [{
+      name: String(
+        comic.author.name || comic.author
+      )
+    }];
+  }
+
+  return [];
+}
+
+function getCover(comic) {
+  if (typeof comic.cover === 'string') {
+    return comic.cover;
+  }
+
+  if (comic.cover && comic.cover.url) {
+    return comic.cover.url;
+  }
+
+  return '';
+}
+
 Park.register({
   key: 'copymanga',
   name: '拷贝漫画',
-  version: '0.1.4',
+  version: '0.1.5',
   minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
 
   description:
-    '拷贝漫画诊断版，记录详情与章节列表接口错误',
+    '拷贝漫画动态API版，支持搜索、详情和章节阅读',
 
   homepage: HOME,
 
   domains: [
     'mangacopy.com',
-    '*.mangacopy.com'
+    '*.mangacopy.com',
+    'copy-manga.com',
+    '*.copy-manga.com',
+    'copy2000.online',
+    '*.copy2000.online'
   ],
 
   imageHeaders: {
@@ -351,17 +517,24 @@ Park.register({
   ],
 
   searchHint: '输入漫画名称搜索',
-
   async feed(key, { page = 1 }) {
+    const apiBase = await resolveApi(this);
+
+    const currentPage = Math.max(
+      1,
+      Number(page) || 1
+    );
+
     const offset =
-      (Math.max(1, Number(page) || 1) - 1) *
-      PAGE_SIZE;
+      (currentPage - 1) * PAGE_SIZE;
 
     let data;
 
     if (key === 'recommend') {
-      data = await this.http.json(
-        API + '/recs',
+      data = await diagnosticJson(
+        this,
+        '推荐列表',
+        apiBase + '/recs',
         requestOptions({
           limit: PAGE_SIZE,
           offset,
@@ -383,13 +556,15 @@ Park.register({
 
       return {
         items,
-        page,
+        page: currentPage,
         hasNext: items.length >= PAGE_SIZE
       };
     }
 
-    data = await this.http.json(
-      API + '/comics',
+    data = await diagnosticJson(
+      this,
+      '漫画列表',
+      apiBase + '/comics',
       requestOptions({
         free_type: 1,
         limit: PAGE_SIZE,
@@ -407,18 +582,26 @@ Park.register({
 
     return {
       items,
-      page,
+      page: currentPage,
       hasNext: items.length >= PAGE_SIZE
     };
   },
 
   async search({ keyword, page = 1 }) {
-    const offset =
-      (Math.max(1, Number(page) || 1) - 1) *
-      PAGE_SIZE;
+    const apiBase = await resolveApi(this);
 
-    const data = await this.http.json(
-      API + '/search/comic',
+    const currentPage = Math.max(
+      1,
+      Number(page) || 1
+    );
+
+    const offset =
+      (currentPage - 1) * PAGE_SIZE;
+
+    const data = await diagnosticJson(
+      this,
+      '搜索',
+      apiBase + '/search/comic',
       requestOptions({
         limit: PAGE_SIZE,
         offset,
@@ -433,11 +616,13 @@ Park.register({
 
     return {
       items,
-      page,
+      page: currentPage,
       hasNext: items.length >= PAGE_SIZE
     };
   },
+
   async detail(id) {
+    const apiBase = await resolveApi(this);
     const comicId = cleanId(id);
 
     if (!comicId) {
@@ -447,13 +632,12 @@ Park.register({
       );
     }
 
-    console.log(
-      '[CopyManga诊断][详情] 漫画ID：' +
-      comicId
-    );
+    log('详情', '漫画ID：' + comicId);
+    log('详情', '使用API：' + apiBase);
 
     const detailUrl =
-      API + '/comic2/' +
+      apiBase +
+      '/comic2/' +
       encodeURIComponent(comicId);
 
     const detailData = await diagnosticJson(
@@ -475,35 +659,32 @@ Park.register({
 
     const groups = getGroups(comic);
 
-    console.log(
-      '[CopyManga诊断][详情] 漫画信息读取成功；分组数量：' +
+    log(
+      '详情',
+      '漫画信息读取成功，分组数量：' +
       groups.length
     );
 
+    if (!groups.length) {
+      log(
+        '详情',
+        '原始 groups 数据：' +
+        JSON.stringify(comic.groups || null)
+      );
+    }
+
     const chapters = await getAllChapters(
       this,
+      apiBase,
       comicId,
       groups
     );
 
-    console.log(
-      '[CopyManga诊断][章节列表] 最终章节数量：' +
+    log(
+      '详情',
+      '章节读取完成，总数：' +
       chapters.length
     );
-
-    const authors = Array.isArray(comic.author)
-      ? comic.author.map(x => ({
-          name: String(x && (x.name || x) || '')
-        })).filter(x => x.name)
-      : (
-          comic.author
-            ? [{
-                name: String(
-                  comic.author.name || comic.author
-                )
-              }]
-            : []
-        );
 
     return {
       id: comicId,
@@ -512,21 +693,24 @@ Park.register({
         comic.name || '未知标题'
       ),
 
-      cover: typeof comic.cover === 'string'
-        ? comic.cover
-        : (comic.cover && comic.cover.url) || '',
+      cover: getCover(comic),
 
       url: HOME + '/comic/' +
         encodeURIComponent(comicId),
 
-      description: String(comic.brief || ''),
+      description: String(
+        comic.brief || ''
+      ),
 
-      authors,
+      authors: getAuthors(comic),
+
       chapters
     };
   },
 
   async chapter(id, chapterId) {
+    const apiBase = await resolveApi(this);
+
     const comicId = cleanId(id);
     const uuid = cleanId(chapterId);
 
@@ -537,12 +721,17 @@ Park.register({
       );
     }
 
-    const data = await this.http.json(
-      API + '/comic/' +
+    const url =
+      apiBase +
+      '/comic/' +
       encodeURIComponent(comicId) +
       '/chapter2/' +
-      encodeURIComponent(uuid),
+      encodeURIComponent(uuid);
 
+    const data = await diagnosticJson(
+      this,
+      '章节图片',
+      url,
       requestOptions({})
     );
 
@@ -565,12 +754,10 @@ Park.register({
       ? chapter.words
       : [];
 
-    console.log(
-      '[CopyManga诊断]',
-      'contents:',
-      contents.length,
-      'words:',
-      words.length
+    log(
+      '章节图片',
+      '图片数量：' + contents.length +
+      '，排序数据数量：' + words.length
     );
 
     if (!contents.length) {
@@ -607,8 +794,7 @@ Park.register({
           : undefined
       });
     }
-
-    if (!rawPages.length) {
+   if (!rawPages.length) {
       throw Park.error(
         'EMPTY_RESULT',
         '没有找到有效的章节图片'
@@ -653,6 +839,11 @@ Park.register({
       width: item.width,
       height: item.height
     }));
+
+    log(
+      '章节图片',
+      '最终有效图片数量：' + pages.length
+    );
 
     return { pages };
   }
