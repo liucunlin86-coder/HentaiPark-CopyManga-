@@ -1,7 +1,6 @@
-
 const API = 'https://api.mangacopy.com/api/v3';
 const HOME = 'https://www.mangacopy.com';
-const PLATFORM = 1;
+const PLATFORM = 3;
 const PAGE_SIZE = 20;
 const CHAPTER_PAGE_SIZE = 100;
 
@@ -158,15 +157,14 @@ async function getAllChapters(source, comicId, groups) {
 
   return all;
 }
-
 Park.register({
   key: 'copymanga',
   name: '拷贝漫画',
-  version: '0.1.2',
+  version: '0.1.3',
   minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
-  description: '拷贝漫画，支持推荐、热门、最新、搜索和章节阅读',
+  description: '拷贝漫画测试版，使用平台3参数',
   homepage: HOME,
 
   domains: [
@@ -352,6 +350,15 @@ Park.register({
       ? chapter.words
       : [];
 
+    // 记录接口实际返回的图片数量
+    console.log(
+      '[CopyManga诊断]',
+      'contents:',
+      contents.length,
+      'words:',
+      words.length
+    );
+
     if (!contents.length) {
       throw Park.error(
         'EMPTY_RESULT',
@@ -426,7 +433,3 @@ Park.register({
       width: item.width,
       height: item.height
     }));
-
-    return { pages };
-  }
-});
