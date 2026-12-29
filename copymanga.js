@@ -309,7 +309,7 @@ async function getAllChapters(
 Park.register({
   key: 'copymanga',
   name: '拷贝漫画',
-  version: '0.1.5',
+  version: '0.1.4',
   minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
