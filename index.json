@@ -4,15 +4,15 @@
   "apiVersion": 2,
   "sources": [
     {
-      "key": "copymanga",
-      "name": "拷贝漫画",
-      "version": "0.1.4",
-      "minAppVersion": "0.9.2",
-      "type": "comic",
-      "category": "doujin",
-      "description": "拷贝漫画",
-      "file": "copymanga.js",
-      "apiVersion": 2
+  "key": "copymanga",
+  "name": "拷贝漫画",
+  "version": "0.1.5",
+  "minAppVersion": "0.9.2",
+  "type": "comic",
+  "category": "doujin",
+  "description": "拷贝漫画动态API版",
+  "file": "copymanga.js",
+  "apiVersion": 2
     },
     {
       "key": "hcomic",
