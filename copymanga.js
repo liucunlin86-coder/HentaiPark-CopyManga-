@@ -6,6 +6,7 @@
   'use strict';
 
   const API_PATH = '/api/v3';
+  const API_PLATFORM = 3;
   const PAGE_SIZE = 21;
   const CHAPTER_LIMIT = 100;
   const DEFAULT_API = 'api.copy5000.com';
@@ -87,7 +88,7 @@
     return url;
   };
   const request = async function (path, params) {
-    const url = apiUrl.call(this, path, params);
+    const url = apiUrl.call(this, path, Object.assign({ platform: API_PLATFORM }, params || {}));
     try {
       const data = await this.http.json(url, { headers: Object.assign({ 'User-Agent': UA }, API_HEADERS), timeout: 20000 });
       if (data && typeof data === 'object' && data.code !== undefined && ![0, 200, '0', '200'].includes(data.code)) {
@@ -134,12 +135,17 @@
     };
   };
   const chapterGroups = (comic) => {
-    const groups = comic && comic.groups && typeof comic.groups === 'object' ? comic.groups : {};
-    return Object.keys(groups).map((key) => ({
-      path: asText(groups[key] && groups[key].path_word) || key,
-      name: asText(groups[key] && groups[key].name) || '',
-      count: safeInt(groups[key] && groups[key].count, 0)
-    })).filter((g) => g.path);
+    const source = comic && comic.groups;
+    const entries = Array.isArray(source)
+      ? source.map((group, index) => [String(index), group])
+      : source && typeof source === 'object'
+        ? Object.keys(source).map((key) => [key, source[key]])
+        : [];
+    return entries.map(([key, group]) => ({
+      path: asText(group && (group.path_word || group.path)) || key,
+      name: asText(group && group.name) || '',
+      count: safeInt(group && group.count, 0)
+    })).filter((group) => group.path);
   };
   const fetchAllChapters = async function (comicPath, group) {
     const all = [];
@@ -175,7 +181,7 @@
   Park.register({
     key: 'copymanga',
     name: '拷贝漫画',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '0.9.2',
     apiVersion: 2,
     type: 'comic',
@@ -252,7 +258,7 @@
       if (!comic || !asText(comic.path_word) || !asText(comic.name)) fail('PARSE', '拷贝漫画详情数据格式不正确');
       const item = toItem(comic);
       if (!item) fail('PARSE', '拷贝漫画详情缺少作品编号或标题');
-      const groups = chapterGroups(data);
+      const groups = chapterGroups(comic).length ? chapterGroups(comic) : chapterGroups(data);
       const chapters = [];
       for (const group of groups) {
         const rows = await fetchAllChapters.call(this, comic.path_word, group);
