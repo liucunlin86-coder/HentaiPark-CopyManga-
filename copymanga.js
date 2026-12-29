@@ -433,3 +433,6 @@ Park.register({
       width: item.width,
       height: item.height
     }));
+    return { pages };
+  }
+});
