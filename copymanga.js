@@ -293,7 +293,7 @@
           .sort((a, b) => a.order - b.order).map((entry) => entry.item);
       }
       const selectedResolution = asText(this.config && this.config.imageResolution);
-      const resolution = ['800', '1200', '1500'].includes(selecteResolution) ? selectedResolution : '1500';
+      const resolution = ['800', '1200', '1500'].includes(selectedResolution) ? selectedResolution : '1500';
       const pages = ordered.map((content) => {
         const url = imageUrl(content && content.url, resolution);
         if (!url) return null;
